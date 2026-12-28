@@ -7,6 +7,7 @@ package resources
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -14,6 +15,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/monitor/armmonitor"
 	"github.com/platform-engineering-labs/formae-plugin-azure/pkg/config"
+	"github.com/platform-engineering-labs/formae-plugin-azure/pkg/prov"
 	"github.com/platform-engineering-labs/formae/pkg/plugin/resource"
 	"github.com/stretchr/testify/require"
 )
@@ -305,4 +307,39 @@ func (f *fakeDiagnosticSettingsAPI) Delete(ctx context.Context, resourceURI, nam
 
 func (f *fakeDiagnosticSettingsAPI) NewListPager(resourceURI string, options *armmonitor.DiagnosticSettingsClientListOptions) *runtime.Pager[armmonitor.DiagnosticSettingsClientListResponse] {
 	return f.newListPagerFn(resourceURI, options)
+}
+
+// ARM lowercases the whole id of a diagnostic setting, the target included, and
+// Read derives targetResourceId from that id. The field is createOnly, so without
+// the declared spelling a reference (sa.res.id) plans a replacement every apply.
+func TestMonitorDiagnosticSetting_LowercasedTargetIsNotDrift(t *testing.T) {
+	var sent armmonitor.DiagnosticSettingsResource
+	echo := func() armmonitor.DiagnosticSettingsResource {
+		out := sent
+		out.ID = to.Ptr(strings.ToLower(testDiagNativeID))
+		out.Name = to.Ptr("ds-1")
+		return out
+	}
+	p := prov.Wrap(newTestMonitorDiagnosticSetting(&fakeDiagnosticSettingsAPI{
+		createOrUpdateFn: func(_ context.Context, _, _ string, params armmonitor.DiagnosticSettingsResource, _ *armmonitor.DiagnosticSettingsClientCreateOrUpdateOptions) (armmonitor.DiagnosticSettingsClientCreateOrUpdateResponse, error) {
+			sent = params
+			return armmonitor.DiagnosticSettingsClientCreateOrUpdateResponse{DiagnosticSettingsResource: echo()}, nil
+		},
+		getFn: func(_ context.Context, _, _ string, _ *armmonitor.DiagnosticSettingsClientGetOptions) (armmonitor.DiagnosticSettingsClientGetResponse, error) {
+			return armmonitor.DiagnosticSettingsClientGetResponse{DiagnosticSettingsResource: echo()}, nil
+		},
+	}))
+
+	created, err := p.Create(context.Background(), &resource.CreateRequest{Label: "ds-1", Properties: diagSettingDesired("Transaction")})
+	require.NoError(t, err)
+
+	read, err := p.Read(context.Background(), &resource.ReadRequest{
+		NativeID:        created.ProgressResult.NativeID,
+		PriorProperties: created.ProgressResult.ResourceProperties,
+	})
+	require.NoError(t, err)
+
+	var props map[string]any
+	require.NoError(t, json.Unmarshal([]byte(read.Properties), &props))
+	require.Equal(t, testDiagTargetID, props["targetResourceId"])
 }

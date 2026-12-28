@@ -6,6 +6,7 @@ package prov
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/platform-engineering-labs/formae-plugin-azure/pkg/nativeid"
@@ -32,6 +33,7 @@ func (p *azureProvisioner) Create(ctx context.Context, request *resource.CreateR
 	if result == nil || result.ProgressResult == nil {
 		return nil, fmt.Errorf("create returned nil progress result")
 	}
+	result.ProgressResult.ResourceProperties = preserveARMIDCase(request.Properties, result.ProgressResult.ResourceProperties)
 	logFailure(ctx, "create", "", result.ProgressResult)
 	return result, nil
 }
@@ -48,6 +50,7 @@ func (p *azureProvisioner) Read(ctx context.Context, request *resource.ReadReque
 	if result == nil {
 		return nil, fmt.Errorf("read returned nil result")
 	}
+	result.Properties = string(preserveARMIDCase(request.PriorProperties, json.RawMessage(result.Properties)))
 	return result, nil
 }
 
@@ -60,6 +63,7 @@ func (p *azureProvisioner) Update(ctx context.Context, request *resource.UpdateR
 	if result == nil || result.ProgressResult == nil {
 		return nil, fmt.Errorf("update returned nil progress result")
 	}
+	result.ProgressResult.ResourceProperties = preserveARMIDCase(request.DesiredProperties, result.ProgressResult.ResourceProperties)
 	logFailure(ctx, "update", request.NativeID, result.ProgressResult)
 	return result, nil
 }
