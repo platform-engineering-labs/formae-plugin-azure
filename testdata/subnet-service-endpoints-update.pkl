@@ -1,0 +1,63 @@
+/*
+ * © 2025 Platform Engineering Labs Inc.
+ *
+ * SPDX-License-Identifier: FSL-1.1-ALv2
+ */
+
+amends "@formae/forma.pkl"
+import "@formae/formae.pkl"
+
+import "@azure/azure.pkl"
+
+import "@azure/resources/resourcegroup.pkl"
+import "@azure/resources/virtualnetwork.pkl"
+import "@azure/resources/subnet.pkl"
+import "vars.pkl"
+
+local rg = new resourcegroup.ResourceGroup {
+  label = "subnet-svcep-test-rg"
+  name = "formae-plugin-sdk-test-subnetsvcep-rg-\(vars.testRunID)"
+  location = "eastus"
+}
+
+local vnetAddressSpace = new virtualnetwork.AddressSpace {
+  addressPrefixes = new Listing {
+    "10.1.0.0/16"
+  }
+}
+
+local vnet = new virtualnetwork.VirtualNetwork {
+  label = "subnet-svcep-test-vnet"
+  name = "formae-plugin-sdk-test-subnetsvcep-vnet-\(vars.testRunID)"
+  location = "eastus"
+  resourceGroupName = rg.res.name
+  addressSpace = vnetAddressSpace
+}
+
+forma {
+  vars.stack
+
+  vars.target
+
+  rg
+
+  vnet
+
+  // Covers service endpoints on their own, as subnet-delegated does delegation. The
+  // update adds a second one in place.
+  new subnet.Subnet {
+    label = "plugin-sdk-test-subnet-service-endpoints"
+    name = "formae-plugin-sdk-test-subnetsvcep-\(vars.testRunID)"
+    resourceGroupName = rg.res.name
+    virtualNetworkName = vnet.res.name
+    addressPrefix = "10.1.0.0/26"
+    serviceEndpoints {
+      new subnet.ServiceEndpoint {
+        service = "Microsoft.Sql"
+      }
+      new subnet.ServiceEndpoint {
+        service = "Microsoft.Storage"
+      }
+    }
+  }
+}

@@ -121,6 +121,8 @@ firewall-policy-rule-collection-group
 # --- Remaining networking. subnet-delegated covers subnet delegation on its
 # own, independent of the resolver endpoints that consume it.
 subnet-delegated
+# Service endpoints are free, as is the vnet that holds the subnet.
+subnet-service-endpoints
 vnet-peering
 traffic-manager-profile
 # local-network-gateway excluded from the matrix: armnetwork offers no

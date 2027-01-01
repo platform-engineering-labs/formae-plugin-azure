@@ -190,6 +190,103 @@ func TestSubnet_NoDelegationsStaysAbsent(t *testing.T) {
 	require.NotContains(t, got.Properties, "delegations")
 }
 
+// A SQL server's VirtualNetworkRule only admits a subnet with a Microsoft.Sql service
+// endpoint, so the endpoint must survive both the request body and the read-back,
+// without the locations Azure adds.
+func TestSubnet_ServiceEndpointsRoundTrip(t *testing.T) {
+	var sent armnetwork.Subnet
+	azureSubnet := armnetwork.Subnet{
+		ID:   to.Ptr(testSubnetNativeID),
+		Name: to.Ptr("subnet-1"),
+		Properties: &armnetwork.SubnetPropertiesFormat{
+			AddressPrefix: to.Ptr("10.0.1.0/26"),
+			ServiceEndpoints: []*armnetwork.ServiceEndpointPropertiesFormat{
+				{Service: to.Ptr("Microsoft.Sql"), Locations: []*string{to.Ptr("eastus")}},
+				{Service: to.Ptr("Microsoft.Storage"), Locations: []*string{to.Ptr("eastus"), to.Ptr("westus")}},
+			},
+		},
+	}
+	fake := &fakeSubnetsAPI{
+		beginCreateOrUpdateFn: func(_ context.Context, _, _, _ string, params armnetwork.Subnet, _ *armnetwork.SubnetsClientBeginCreateOrUpdateOptions) (*runtime.Poller[armnetwork.SubnetsClientCreateOrUpdateResponse], error) {
+			sent = params
+			return newDoneCreateSubnetPoller(armnetwork.SubnetsClientCreateOrUpdateResponse{Subnet: azureSubnet}), nil
+		},
+		getFn: func(_ context.Context, _, _, _ string, _ *armnetwork.SubnetsClientGetOptions) (armnetwork.SubnetsClientGetResponse, error) {
+			return armnetwork.SubnetsClientGetResponse{Subnet: azureSubnet}, nil
+		},
+	}
+	prov := newTestSubnet(fake)
+	want := []any{map[string]any{"service": "Microsoft.Sql"}, map[string]any{"service": "Microsoft.Storage"}}
+	props, _ := json.Marshal(map[string]any{
+		"name":               "subnet-1",
+		"resourceGroupName":  "rg-1",
+		"virtualNetworkName": "vnet-1",
+		"addressPrefix":      "10.0.1.0/26",
+		"serviceEndpoints":   want,
+	})
+
+	requireSent := func(t *testing.T) {
+		require.Len(t, sent.Properties.ServiceEndpoints, 2)
+		require.Equal(t, "Microsoft.Sql", *sent.Properties.ServiceEndpoints[0].Service)
+		require.Equal(t, "Microsoft.Storage", *sent.Properties.ServiceEndpoints[1].Service)
+	}
+	requireReported := func(t *testing.T, reported []byte) {
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(reported, &out))
+		require.Equal(t, want, out["serviceEndpoints"])
+	}
+
+	t.Run("Create", func(t *testing.T) {
+		got, err := prov.Create(context.Background(), &resource.CreateRequest{Properties: props})
+		require.NoError(t, err)
+		requireSent(t)
+		requireReported(t, got.ProgressResult.ResourceProperties)
+	})
+
+	t.Run("Update", func(t *testing.T) {
+		sent = armnetwork.Subnet{}
+		got, err := prov.Update(context.Background(), &resource.UpdateRequest{NativeID: testSubnetNativeID, DesiredProperties: props})
+		require.NoError(t, err)
+		requireSent(t)
+		requireReported(t, got.ProgressResult.ResourceProperties)
+	})
+
+	t.Run("Read", func(t *testing.T) {
+		got, err := prov.Read(context.Background(), &resource.ReadRequest{NativeID: testSubnetNativeID})
+		require.NoError(t, err)
+		requireReported(t, []byte(got.Properties))
+	})
+
+	t.Run("Status", func(t *testing.T) {
+		reported, err := json.Marshal(prov.buildPropertiesFromResult(&azureSubnet, "rg-1", "vnet-1"))
+		require.NoError(t, err)
+		requireReported(t, reported)
+	})
+
+	t.Run("Update_with_empty_list_removes_them", func(t *testing.T) {
+		emptied, _ := json.Marshal(map[string]any{"addressPrefix": "10.0.1.0/26", "serviceEndpoints": []any{}})
+		_, err := prov.Update(context.Background(), &resource.UpdateRequest{NativeID: testSubnetNativeID, DesiredProperties: emptied})
+		require.NoError(t, err)
+		require.Empty(t, sent.Properties.ServiceEndpoints)
+	})
+}
+
+// As with delegations: a subnet with none must not grow an empty key.
+func TestSubnet_NoServiceEndpointsStaysAbsent(t *testing.T) {
+	fake := &fakeSubnetsAPI{
+		getFn: func(_ context.Context, _, _, _ string, _ *armnetwork.SubnetsClientGetOptions) (armnetwork.SubnetsClientGetResponse, error) {
+			return armnetwork.SubnetsClientGetResponse{Subnet: armnetwork.Subnet{
+				ID:         to.Ptr(testSubnetNativeID),
+				Name:       to.Ptr("subnet-1"),
+				Properties: &armnetwork.SubnetPropertiesFormat{AddressPrefix: to.Ptr("10.0.0.0/24")},
+			}}, nil
+		},
+	}
+	got, err := newTestSubnet(fake).Read(context.Background(), &resource.ReadRequest{NativeID: testSubnetNativeID})
+	require.NoError(t, err)
+	require.NotContains(t, got.Properties, "serviceEndpoints")
+}
+
 // --- Test helpers ---
 
 func newTestSubnet(api subnetsAPI) *Subnet {

@@ -42,6 +42,17 @@ class Delegation extends formae.SubResource {
     serviceName: String(length >= 1)
 }
 
+/// Lets the subnet reach an Azure service over the Azure backbone, from an address
+/// the service can recognise. A SQL server's VirtualNetworkRule, or a storage account's
+/// or Key Vault's network rules, admit a subnet only through one.
+@azure.SubResourceHint { apiVersion = module.apiVersion }
+class ServiceEndpoint extends formae.SubResource {
+    /// The service, e.g. "Microsoft.Sql", "Microsoft.Storage" or "Microsoft.KeyVault".
+    /// Azure chooses the locations it applies to.
+    @azure.FieldHint { required = true }
+    service: String(length >= 1)
+}
+
 @azure.ResourceHint {
     type = module.type
     identifier = "id"
@@ -71,6 +82,11 @@ open class Subnet extends formae.Resource {
     /// in practice one service owns a subnet.
     @azure.FieldHint { hasProviderDefault = true }
     delegations: Listing<Delegation>?
+
+    /// Azure services the subnet reaches through a service endpoint. An empty
+    /// listing removes them all.
+    @azure.FieldHint { hasProviderDefault = true }
+    serviceEndpoints: Listing<ServiceEndpoint>?
 
     // Note: Azure Subnets do not support tags or location (inherited from VNet)
 

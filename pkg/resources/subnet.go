@@ -110,6 +110,50 @@ func subnetDelegationsFromResult(subnet *armnetwork.Subnet) []map[string]any {
 	return out
 }
 
+// subnetServiceEndpoints builds the ARM service endpoint list from desired properties.
+// locations is left to Azure, which fills it in for the service.
+func subnetServiceEndpoints(props map[string]any) []*armnetwork.ServiceEndpointPropertiesFormat {
+	raw, ok := props["serviceEndpoints"].([]any)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	endpoints := make([]*armnetwork.ServiceEndpointPropertiesFormat, 0, len(raw))
+	for _, entry := range raw {
+		e, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		service, _ := e["service"].(string)
+		if service == "" {
+			continue
+		}
+		endpoints = append(endpoints, &armnetwork.ServiceEndpointPropertiesFormat{
+			Service: stringPtr(service),
+		})
+	}
+	return endpoints
+}
+
+// subnetServiceEndpointsFromResult is the read side of subnetServiceEndpoints.
+// Azure also returns the locations it chose, which the schema doesn't model:
+// reporting them would read as drift.
+func subnetServiceEndpointsFromResult(subnet *armnetwork.Subnet) []map[string]any {
+	if subnet.Properties == nil || len(subnet.Properties.ServiceEndpoints) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(subnet.Properties.ServiceEndpoints))
+	for _, e := range subnet.Properties.ServiceEndpoints {
+		if e == nil || e.Service == nil {
+			continue
+		}
+		out = append(out, map[string]any{"service": *e.Service})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // buildPropertiesFromResult extracts properties from a Subnet Azure response.
 // This is used by Create, Update, and Status to ensure consistent property format.
 func (s *Subnet) buildPropertiesFromResult(subnet *armnetwork.Subnet, rgName, vnetName string) map[string]any {
@@ -131,6 +175,9 @@ func (s *Subnet) buildPropertiesFromResult(subnet *armnetwork.Subnet, rgName, vn
 	}
 	if delegations := subnetDelegationsFromResult(subnet); delegations != nil {
 		props["delegations"] = delegations
+	}
+	if endpoints := subnetServiceEndpointsFromResult(subnet); endpoints != nil {
+		props["serviceEndpoints"] = endpoints
 	}
 
 	// Read-only properties
@@ -172,6 +219,9 @@ func serializeSubnetProperties(result armnetwork.Subnet, rgName, vnetName, subne
 	}
 	if delegations := subnetDelegationsFromResult(&result); delegations != nil {
 		props["delegations"] = delegations
+	}
+	if endpoints := subnetServiceEndpointsFromResult(&result); endpoints != nil {
+		props["serviceEndpoints"] = endpoints
 	}
 
 	// Include id for resolvable references
@@ -225,8 +275,9 @@ func (s *Subnet) Create(ctx context.Context, request *resource.CreateRequest) (*
 	// Build Subnet parameters (no location or tags for subnets)
 	params := armnetwork.Subnet{
 		Properties: &armnetwork.SubnetPropertiesFormat{
-			AddressPrefix: stringPtr(addressPrefix),
-			Delegations:   subnetDelegations(props),
+			AddressPrefix:    stringPtr(addressPrefix),
+			Delegations:      subnetDelegations(props),
+			ServiceEndpoints: subnetServiceEndpoints(props),
 		},
 	}
 
@@ -356,8 +407,9 @@ func (s *Subnet) Update(ctx context.Context, request *resource.UpdateRequest) (*
 	// Build Subnet parameters (no location or tags for subnets)
 	params := armnetwork.Subnet{
 		Properties: &armnetwork.SubnetPropertiesFormat{
-			AddressPrefix: stringPtr(addressPrefix),
-			Delegations:   subnetDelegations(props),
+			AddressPrefix:    stringPtr(addressPrefix),
+			Delegations:      subnetDelegations(props),
+			ServiceEndpoints: subnetServiceEndpoints(props),
 		},
 	}
 
