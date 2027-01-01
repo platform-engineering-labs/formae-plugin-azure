@@ -70,8 +70,8 @@ forma {
     resourceGroupName = rg.res.name
     serverName = srv.res.name
     virtualNetworkSubnetId = subnet.res.id
-    // AZURE::Network::Subnet does not model serviceEndpoints yet, so the rule is
-    // created without the Microsoft.Sql endpoint present. ARM accepts this.
+    // The subnet has no Microsoft.Sql service endpoint, so the rule is created
+    // without one present. ARM accepts this.
     // Update: flip the missing-endpoint tolerance off
     ignoreMissingVnetServiceEndpoint = false
   }
